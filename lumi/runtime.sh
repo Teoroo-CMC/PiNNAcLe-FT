@@ -1,4 +1,7 @@
 #!/bin/bash
+# Use the image names in environment.example.sh without --nv or --rocm.
+# They bundle ROCm libraries; injecting host libraries with --rocm caused a
+# glibc mismatch during validation. PyTorch calls its ROCm device "cuda".
 # Reuse an existing Python environment inside its matching LUMI ROCm image.
 set -euo pipefail
 source "${LUMI_ENV_FILE:?Source your LUMI environment file first}"

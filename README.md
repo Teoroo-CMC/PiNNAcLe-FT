@@ -105,113 +105,51 @@ apptainer exec "pinn-cpu-acle.sif" pinn --help # check pinn
 apptainer exec "pinn-cpu-acle.sif" tips --help # check tips
 ```
 
-# Running on LUMI
+# Installation on LUMI
 
-Use the opt-in `lumi` profile for MACE MD, PiNN MD/training on **LUMI-G**, and native **CP2K 2026.1 on LUMI-C**. It reuses the existing workflow modules. Alvis and Arrhenius profiles remain separate. All runtime paths below must be in your project's `/scratch/project_…` or `/project/project_…` directories.
++ Use the `lumi` profile for MACE and PiNN on LUMI-G and CP2K 2026.1 labelling on LUMI-C.
 
-| Task | Production partition | Allocation per task | Default walltime |
++ Download the repository into your project's scratch directory and prepare the environment file.
+
+```bash
+git clone https://github.com/Teoroo-CMC/PiNNAcLe-FT.git
+cp PiNNAcLe-FT/lumi/environment.example.sh ./lumi-environment.sh
+# Edit the account and paths in lumi-environment.sh, then source it from Bash.
+source ./lumi-environment.sh
+mkdir -p "$LUMI_ROOT"/{env,cache}
+```
+
++ Reuse compatible environments by setting `LUMI_PINN_ENV` and `LUMI_MACE_ENV`, or create them inside the supplied LUMI containers using a short compute allocation.
+
+```bash
+binds=(--bind "/scratch/$LUMI_ACCOUNT" --bind "$(realpath "/scratch/$LUMI_ACCOUNT")")
+singularity exec "${binds[@]}" \
+  "$LUMI_PINN_IMAGE" bash "$LUMI_REPO/lumi/install-python.sh" pinn
+singularity exec "${binds[@]}" \
+  "$LUMI_MACE_IMAGE" bash "$LUMI_REPO/lumi/install-python.sh" mace
+```
+
+The setup uses TensorFlow-ROCm 2.15.1/Python 3.9 for PiNN and MACE 0.3.15 with PyTorch 2.7.1/ROCm 6.2.4 for MACE. The installer applies this repository's TIPS modifications and refuses to overwrite existing environments.
+
++ Install [Nextflow](https://www.nextflow.io/docs/latest/install.html) and Java. The environment file pins Nextflow 23.10.1; validation used Java 11. Check the installation:
+
+```bash
+"$LUMI_REPO/lumi/bin/pinn" --help
+"$LUMI_REPO/lumi/bin/tips" --help
+nextflow -C "$LUMI_REPO/nextflow.config" config -profile lumi
+```
+
+Run examples are provided in comments in [conf/lumi.config](conf/lumi.config), with short validation commands in [tests/lumi/smoke.nf](tests/lumi/smoke.nf).
+
+Recommended starting configurations:
+
+| Task | Partition | Allocation per task | Default walltime |
 |---|---|---|---|
 | MACE MD; PiNN MD/training | `small-g` | 1 GCD, 7 physical CPU cores, 60 GB; 4 software threads | 2 days |
 | CP2K labelling | `small` | 64 physical CPU cores, 128 GB; 64 MPI ranks × 1 thread | 1 hour |
 | TIPS conversion/extraction and dataset preparation | `small` | 4 CPU cores, 8 GB | 1 hour |
 
-One Slurm GPU on LUMI means one **GCD**, half an MI250X card. These single-process ML commands use one GCD; requesting more does not make them distributed. Four software threads are the default because the H₃O⁺ and Au/NaCl benchmarks showed no consistent improvement with seven. The allocation reserves seven cores while staying within one GCD's CPU/memory allowance.
-
-**Accounting:** `small-g` bills the maximum resource share implied by GCDs, CPU cores and memory. With the allocation above, one hour costs **0.5 GPU-hours**. A 64-core/128-GB job on CPU `small` costs **64 CPU-hours per elapsed hour**. `standard`/`standard-g` reserve and bill entire nodes. Use elapsed allocation time, including startup and preprocessing, when budgeting. See the [LUMI billing policy](https://docs.lumi-supercomputer.eu/runjobs/lumi_env/billing/) and [partition limits](https://docs.lumi-supercomputer.eu/runjobs/scheduled-jobs/partitions/). `small` and `small-g` currently allow three days; the profile requests two days for GPU jobs. Set a shorter walltime for tests.
-
-## Runtime setup
-
-1. Clone this repository in project storage. Copy `lumi/environment.example.sh` to a persistent environment file, edit its account and paths, then source it from Bash:
-
-   ```bash
-   cp PiNNAcLe-FT/lumi/environment.example.sh ./lumi-environment.sh
-   # Edit LUMI_ACCOUNT, LUMI_ROOT, LUMI_REPO and environment paths.
-   source ./lumi-environment.sh
-   mkdir -p "$LUMI_ROOT"/{env,cache}
-   ```
-
-2. Reuse existing compatible environments by setting `LUMI_PINN_ENV`, `LUMI_MACE_ENV` and, if needed, `LUMI_PYTHONPATH`. Otherwise create them **inside their matching images**, using a short compute allocation for installation:
-
-   ```bash
-   binds=(--bind "/scratch/$LUMI_ACCOUNT" --bind "$(realpath "/scratch/$LUMI_ACCOUNT")")
-   singularity exec "${binds[@]}" \
-     "$LUMI_PINN_IMAGE" bash "$LUMI_REPO/lumi/install-python.sh" pinn
-   singularity exec "${binds[@]}" \
-     "$LUMI_MACE_IMAGE" bash "$LUMI_REPO/lumi/install-python.sh" mace
-   ```
-
-   The installer refuses to overwrite an environment. PiNN uses **Python 3.9 + AMD TensorFlow-ROCm 2.15.1**, because its Estimator API is absent from TensorFlow 2.16. The TensorFlow 2.16.1 base image supplies the ROCm libraries; the project environment supplies TensorFlow 2.15.1. MACE uses **MACE 0.3.15 + PyTorch 2.7.1/ROCm 6.2.4**, Python 3.12. The PiNN commit pinned in the installer includes legacy optimizer compatibility and the calculator fix that prevents stale forces after a geometry change. The TIPS source is pinned and overlaid with this repository's CP2K readers.
-
-   Use the exact image names in the environment example. Do not add `--nv` or `--rocm` to the launcher: the tested images contain their ROCm libraries; injecting host libraries with `--rocm` caused a glibc mismatch. PyTorch still calls its ROCm device `cuda`. `lumi/runtime.sh` preserves Slurm's GPU visibility and binds both the scratch alias and its canonical path, so Nextflow's staged input symlinks remain readable.
-
-   For an environment already packed as **gzip SquashFS**, set `LUMI_PINN_SQUASHFS` to that file and keep `LUMI_PINN_ENV` at the path where it was built. The launcher mounts it there read-only. See [LUMI's SquashFS guidance](https://docs.lumi-supercomputer.eu/storage/formats/FUSE/).
-
-3. Install Nextflow and Java following the [Nextflow installation instructions](https://www.nextflow.io/docs/latest/install.html). The environment file pins **Nextflow 23.10.1**; validation used **Java 11**, reusing the reproduction project's versions. Keep `NXF_HOME` and caches in project storage, as in the environment file. Check the command interfaces:
-
-   ```bash
-   "$LUMI_REPO/lumi/bin/pinn" --help
-   "$LUMI_REPO/lumi/bin/tips" --help
-   nextflow -C "$LUMI_REPO/nextflow.config" config -profile lumi
-   ```
-
-## MACE MD
-
-The existing dataset-generation example accepts a local model, geometry format, temperatures and duration. Download the model before submitting; compute jobs should not depend on a model download. For example, create `mace-run.config`:
-
-```groovy
-params.md_init = '/scratch/project_XXXXXXXXX/user/input/initial.xyz'
-params.md_format = 'extxyz'
-params.mace_model = '/scratch/project_XXXXXXXXX/user/models/MACE-matpes-r2scan-0.model'
-params.temperatures = [330]
-params.md_ps = 250
-```
-
-```bash
-source ./lumi-environment.sh
-nextflow -C "$LUMI_REPO/nextflow.config,$PWD/mace-run.config" \
-  run "$LUMI_REPO/example/1_dataset/nvt_md_mace_r2scan.nf" \
-  -profile lumi --lumi_gpu_time '2d' -with-trace
-```
-
-For a short MACE smoke test, set `params.md_ps = 0.01`, `params.md_log_steps = 1` and use `--lumi_gpu_queue dev-g --lumi_gpu_time 10min`.
-
-For the Au/NaCl MACE-MH-1 model, set `params.mace_head = 'omat_pbe'` and point to that model and geometry. Dispersion is off in this example. Choose a duration that fits the measured speed: 1,000 ps of the Au/NaCl MACE benchmark would exceed `small-g`'s three-day limit. The example retains its original 0.5-fs Bussi NVT dynamics and 200-fs output interval; `params.md_log_steps` changes the output interval in steps. Preserve system-specific constraints in the input format where needed.
-
-## PiNN workflow and CP2K labels
-
-Prepare the same model, geometry, dataset and CP2K template used for the normal workflow. Put their **absolute paths** in a separate run configuration:
-
-```groovy
-params.init_model = '/scratch/project_XXXXXXXXX/user/models/gen0'
-params.init_geo = '/scratch/project_XXXXXXXXX/user/input/initial.xyz'
-params.ref_inp = '/scratch/project_XXXXXXXXX/user/input/r2SCAN-sp.inp'
-params.publish = '/scratch/project_XXXXXXXXX/user/results/pinnacle'
-// Set the remaining scientific parameters as described below in Usage.
-```
-
-```bash
-source ./lumi-environment.sh
-nextflow -C "$LUMI_REPO/nextflow.config,$PWD/run.config" \
-  run "$LUMI_REPO/main.nf" -profile lumi -with-trace
-```
-
-The profile loads `cp2k/2026.1` from `/appl/local/csc/modulefiles`. Use absolute basis/potential file paths in the CP2K template, and retain its coordinate, cell, force and stress printing for TIPS. `lumi/cp2k.sh` divides the reserved cores into MPI ranks; `LUMI_CP2K_THREADS=2` gives 32 ranks × 2 threads with the default 64-core allocation. `--lumi_cp2k_cores 16` reserves 16 cores/32 GB instead. Retune for your system and memory requirements; the default is a starting point, not a universal optimum.
-
-To validate your own files, the smoke workflow invokes the **actual PiNN MD and CP2K labelling/merge modules**, using 20 MD steps and one single-point label:
-
-```bash
-nextflow -C "$LUMI_REPO/nextflow.config" run "$LUMI_REPO/tests/lumi/smoke.nf" \
-  -profile lumi --model /absolute/path/model --geometry /absolute/path/initial.xyz \
-  --cp2k_input /absolute/path/complete-single-point.inp \
-  --lumi_gpu_queue dev-g --lumi_gpu_time 10min \
-  --lumi_cpu_queue debug --lumi_cpu_time 10min -with-trace
-```
-
-The complete single-point input must describe that geometry; this test does not generate its coordinates from the XYZ. Omit `--model` or `--cp2k_input` to test one branch. For training, reuse `tests/atomic_dress/smoke.nf` with a small dataset and a target global step one greater than the input checkpoint. Name the input `labels.{yml,tfr}`: `train` and `eval` are reserved output basenames in that process. `dev-g` is for short validation, subject to its per-user limits; production defaults remain `small-g` and `small`.
-
-Validation reused the existing ROCm environments and H₃O⁺ inputs: 20-step MACE and PiNN MD, one PiNN training update, one converged CP2K label, TIPS input generation/merge, and the existing extraction/cache-resume regression all passed. Compute tests used `dev-g`/`debug`; the production `small-g`/`small` allocation directives were checked separately.
-
-Keep the Nextflow driver alive while it submits and monitors jobs. Use `-resume` from the same launch directory to reuse **completed** tasks. This does not resume the molecular dynamics state inside an interrupted task: the current repository MD processes restart that segment. The short validation checks executable/workflow compatibility, not multi-day MD stability or scientific convergence.
+**Billing:** one GCD is half an MI250X card. With the allocations above, `small-g` costs **0.5 GPU-hours per elapsed hour**, and CP2K on `small` costs **64 CPU-hours per elapsed hour**. Billing uses the largest resource share implied by GPUs, CPU cores and memory; larger memory requests can increase the charge. `standard`/`standard-g` bill entire nodes. Include startup and preprocessing time when budgeting. See the [LUMI billing policy](https://docs.lumi-supercomputer.eu/runjobs/lumi_env/billing/) and [partition limits](https://docs.lumi-supercomputer.eu/runjobs/scheduled-jobs/partitions/).
 
 # Usage
 + Step 1: Run MD simulations using foundation models to construct a large and conformationally diverse dataset from the trajectories.

@@ -1,4 +1,5 @@
-# Copy to a project directory, edit paths, then source it before running Nextflow.
+# Copy to a project directory, edit paths, then source it from Bash before Nextflow.
+# Keep runtime paths in /scratch/$LUMI_ACCOUNT or /project/$LUMI_ACCOUNT.
 export LUMI_ENV_FILE="$(realpath "${BASH_SOURCE[0]}")"
 export LUMI_ACCOUNT=project_XXXXXXXXX
 export LUMI_ROOT=/scratch/$LUMI_ACCOUNT/$USER/pinnacle
@@ -9,7 +10,9 @@ export LUMI_PINN_ENV=$LUMI_ROOT/env/pinn
 export LUMI_MACE_ENV=$LUMI_ROOT/env/mace
 # Optional source overlays when reusing an existing environment.
 export LUMI_PYTHONPATH=
-# Optional gzip SquashFS containing the PiNN environment (mounted at original path).
+# Optional gzip SquashFS containing the PiNN environment, mounted read-only at
+# LUMI_PINN_ENV. Keep that path equal to the environment's original build path.
+# See https://docs.lumi-supercomputer.eu/storage/formats/FUSE/
 export LUMI_PINN_SQUASHFS=
 export LUMI_THREADS=4
 export LUMI_CP2K_THREADS=1

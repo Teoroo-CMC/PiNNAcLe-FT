@@ -1,4 +1,9 @@
 #!/bin/bash
+# PiNN requires Estimator, absent from TensorFlow 2.16. The base image supplies
+# ROCm libraries; the project environment supplies TensorFlow-ROCm 2.15.1.
+# The pinned PiNN source includes legacy optimizer compatibility and the fix
+# preventing stale forces after a geometry change. TIPS is pinned and then
+# overlaid with this repository's readers. MACE uses Python 3.12 from its image.
 # Run INSIDE the matching image. Existing environments are intentionally refused.
 set -euo pipefail
 source "${LUMI_ENV_FILE:?}"

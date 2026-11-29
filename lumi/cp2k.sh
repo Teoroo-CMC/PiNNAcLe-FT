@@ -1,4 +1,10 @@
 #!/bin/bash
+# CP2K labelling: the profile loads cp2k/2026.1 from /appl/local/csc/modulefiles.
+# Use absolute basis/potential file paths in the CP2K template and retain its
+# coordinate, cell, force and stress printing for TIPS.
+# Set LUMI_CP2K_THREADS=2 in your environment file for 32 MPI ranks x 2 threads
+# with the default 64-core allocation. --lumi_cp2k_cores 16 reserves 16 cores
+# and 32 GB instead. Retune for the system and its memory requirements.
 set -euo pipefail
 source "${LUMI_ENV_FILE:?}"
 module use /appl/local/csc/modulefiles
