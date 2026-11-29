@@ -40,7 +40,7 @@ def _load_cell(fname, loc):
     for i in range(3):
         l = f.readline().strip()
         cell.append(l.split()[4:7])
-    return {"cell": np.array(cell, np.float)}
+    return {"cell": np.array(cell, float)}
 
 
 def _load_coord(fname, loc):
@@ -58,7 +58,7 @@ def _load_coord(fname, loc):
         elem.append(l.split()[3])
         l = f.readline().strip()
     f.close()
-    return {"coord": np.array(coord, np.float), "elem": np.array(elem, np.int)}
+    return {"coord": np.array(coord, float), "elem": np.array(elem, int)}
 
 
 def _load_force(fname, loc):
@@ -74,7 +74,7 @@ def _load_force(fname, loc):
         data.append(l.split()[2:5])
         l = f.readline().strip()
     f.close()
-    return {"force": np.array(data, np.float) * units["Hartree"] / units["Bohr"]}
+    return {"force": np.array(data, float) * units["Hartree"] / units["Bohr"]}
 
 
 def _load_stress(fname, loc):
@@ -90,7 +90,7 @@ def _load_stress(fname, loc):
         l = f.readline().strip()
         data.append(l.split()[2:])
     f.close()
-    return {"stress": -np.array(data, np.float) * units["bar"]}
+    return {"stress": -np.array(data, float) * units["bar"]}
 
 
 @list_loader

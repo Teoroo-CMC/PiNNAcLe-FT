@@ -5,10 +5,15 @@ nextflow.enable.dsl=2
 params.md_init = "../wat64_h3o+.vasp"
 
 // Other parameters
+params.mace_model = 'mace-matpes-r2scan-0'
+params.mace_head = ''
+params.md_format = 'vasp'
+params.temperatures = [330,400,500]
+params.md_log_steps = 400
 params.md_ps = 1000         // length of NVT simulation
 
 model_config = Channel.fromPath(params.md_init)
-               .combine(Channel.of(330,400,500))
+               .combine(Channel.fromList(params.temperatures))
 
 workflow {
     pinn_nvt(model_config)
@@ -37,8 +42,9 @@ process pinn_nvt {
     from ase.md.velocitydistribution import MaxwellBoltzmannDistribution
     from ase.md.bussi import Bussi
 
-    atoms = read("$md_geo", format='vasp')
-    macemp = mace_mp(model="mace-matpes-r2scan-0", device="cuda")
+    atoms = read("$md_geo", format='$params.md_format')
+    model_options = {"head": "$params.mace_head"} if "$params.mace_head" else {}
+    macemp = mace_mp(model="$params.mace_model", device="cuda", **model_options)
     atoms.set_calculator(macemp)
 
     dTemp = $temp
@@ -49,11 +55,10 @@ process pinn_nvt {
 
     dyn.attach(
         MDLogger(dyn, atoms, 'NVT-${temp}K-${params.md_ps}ps-${md_geo.simpleName}.log',stress=True, mode="w"),
-        interval=int(200*units.fs/dt))
+        interval=int($params.md_log_steps))
     dyn.attach(
         Trajectory('NVT-${temp}K-${params.md_ps}ps-${md_geo.simpleName}.traj', 'w', atoms).write,
-        interval=int(200*units.fs/dt))
-    for i in range($params.md_ps):
-        dyn.run(int(1e3*units.fs/dt))
+        interval=int($params.md_log_steps))
+    dyn.run(int(float($params.md_ps)*1e3*units.fs/dt))
  """
 }
