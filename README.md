@@ -76,6 +76,23 @@ apptainer exec "pinn-cpu-acle.sif" pinn --help # check pinn
 apptainer exec "pinn-cpu-acle.sif" tips --help # check tips
 ```
 
+## Recommended Arrhenius run settings
+
+Starting points for small systems on **one GH200 in `gpu`**. RAM is per allocation;
+adjust walltimes with a short pilot. Apply these settings through your site configuration.
+
+| Task | CPU cores | RAM | Walltime |
+|---|---|---|---|
+| MACE MD, 3 trajectories | 8 per trajectory | 96 GB | 12 h for 200 ps per trajectory |
+| PiNN MD, 1 replica | 23 | 48 GB | 40 s/ps + 3 min; minimum 10 min |
+| PiNN training, 1 model | 23 | 48 GB | 10 min for 5,000 steps; 30 min for 15,000 steps |
+| CP2K labelling | 8 MPI ranks × 8 threads | 96 GB | 10 min per attempt |
+
+- **MPS** lets independent trajectories, training seeds or CP2K ranks share a GPU, improving utilization when one process cannot keep it busy. Use [with-mps.sh](arrhenius/with-mps.sh), which also disables TF32.
+- **TF32** trades numerical precision for speed. Source [disable-tf32.sh](arrhenius/disable-tf32.sh) to preserve full float32 precision in energy and force calculations when running without MPS.
+
+See the [setup guide](arrhenius/README.md) for examples and configuration details.
+
 # Installation on LUMI
 
 + Use the `lumi` profile for MACE and PiNN on LUMI-G and CP2K 2026.1 labelling on LUMI-C.
@@ -144,29 +161,14 @@ NXF_VER=23.10.1 nextflow run main.nf -profile arrhen -bg > log.out # on Arrheniu
 
 ## Retaining all labels with 15,000-step retraining
 
-The optional [all_labels_15000 profile](conf/all-labels-15000.config) reuses the
-label-retention and training-step settings from Au(100) Trial 5. It can be combined
-with a site profile; for the supplied H₃O⁺(sol) example, after the setup above:
+The optional [all_labels_15000 profile](conf/all-labels-15000.config) gives all
+valid labels unit energy/force weights in training and evaluation, removes the
+post-label force filter, and adds 15,000 optimizer steps per retraining round
+(default: 5,000):
 
 ```bash
 NXF_VER=23.10.1 nextflow run main.nf -profile arrhen,all_labels_15000
 ```
-
-The profile sets `params.exclude_outliers = false` (energy and every force
-component receive weight 1 in both training and evaluation), `params.filters = ''`
-(no post-label force-magnitude filter), and the existing `params.retrain_step = 15000`
-(15,000 additional optimizer steps per retraining round). Converged generations
-still skip retraining. The initial checkpoint target, atomic-dress settings,
-convergence thresholds, pre-label geometry filter and DFT-label validity checks
-are unchanged.
-
-Without this profile, outlier exclusion remains enabled, `retrain_step` remains
-5,000, and the post-label force filter remains active. The switches can also be
-set independently, for example `--exclude_outliers false --retrain_step 15000`;
-`--exclude_outliers true` restores zero weighting even with the profile selected.
-Site resource settings still apply; custom short training walltimes should be
-increased for the longer retraining rounds (Au(100) Trial 5 used 30 minutes
-instead of 10).
 
 ## Configuring trajectory extraction resources
 
