@@ -129,7 +129,7 @@ nextflow -C "$LUMI_REPO/nextflow.config" config -profile lumi
 
 Run examples are provided in comments in [conf/lumi.config](conf/lumi.config), with short validation commands in [tests/lumi/smoke.nf](tests/lumi/smoke.nf).
 
-Recommended starting configurations:
+## Recommended starting configurations:
 
 | Task | Partition | Allocation per task | Default walltime |
 |---|---|---|---|
