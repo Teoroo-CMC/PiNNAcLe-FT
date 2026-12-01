@@ -170,9 +170,6 @@ post-label force filter, and adds 15,000 optimizer steps per retraining round
 NXF_VER=23.10.1 nextflow run main.nf -profile arrhen,all_labels_15000
 ```
 
-Geometry and DFT-validity checks still apply; converged generations skip
-retraining. Allow about 30 minutes per training job instead of 10.
-
 ## Configuring trajectory extraction resources
 
 Frame extraction can be scheduled independently of other TIPS processes using an optional configuration override. See [the extraction resource example](example/extraction/README.md) and [the synthetic integration regression](tests/extraction/README.md). Existing execution settings are unchanged unless an override is supplied.
