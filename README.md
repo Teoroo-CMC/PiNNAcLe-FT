@@ -105,6 +105,52 @@ apptainer exec "pinn-cpu-acle.sif" pinn --help # check pinn
 apptainer exec "pinn-cpu-acle.sif" tips --help # check tips
 ```
 
+# Installation on LUMI
+
++ Use the `lumi` profile for MACE and PiNN on LUMI-G and CP2K 2026.1 labelling on LUMI-C.
+
++ Download the repository into your project's scratch directory and prepare the environment file.
+
+```bash
+git clone https://github.com/Teoroo-CMC/PiNNAcLe-FT.git
+cp PiNNAcLe-FT/lumi/environment.example.sh ./lumi-environment.sh
+# Edit the account and paths in lumi-environment.sh, then source it from Bash.
+source ./lumi-environment.sh
+mkdir -p "$LUMI_ROOT"/{env,cache}
+```
+
++ Reuse compatible environments by setting `LUMI_PINN_ENV` and `LUMI_MACE_ENV`, or create them inside the supplied LUMI containers using a short compute allocation.
+
+```bash
+binds=(--bind "/scratch/$LUMI_ACCOUNT" --bind "$(realpath "/scratch/$LUMI_ACCOUNT")")
+singularity exec "${binds[@]}" \
+  "$LUMI_PINN_IMAGE" bash "$LUMI_REPO/lumi/install-python.sh" pinn
+singularity exec "${binds[@]}" \
+  "$LUMI_MACE_IMAGE" bash "$LUMI_REPO/lumi/install-python.sh" mace
+```
+
+The setup uses TensorFlow-ROCm 2.15.1/Python 3.9 for PiNN and MACE 0.3.15 with PyTorch 2.7.1/ROCm 6.2.4 for MACE. The installer applies this repository's TIPS modifications and refuses to overwrite existing environments.
+
++ Install [Nextflow](https://www.nextflow.io/docs/latest/install.html) and Java. The environment file pins Nextflow 23.10.1; validation used Java 11. Check the installation:
+
+```bash
+"$LUMI_REPO/lumi/bin/pinn" --help
+"$LUMI_REPO/lumi/bin/tips" --help
+nextflow -C "$LUMI_REPO/nextflow.config" config -profile lumi
+```
+
+Run examples are provided in comments in [conf/lumi.config](conf/lumi.config), with short validation commands in [tests/lumi/smoke.nf](tests/lumi/smoke.nf).
+
+Recommended starting configurations:
+
+| Task | Partition | Allocation per task | Default walltime |
+|---|---|---|---|
+| MACE MD; PiNN MD/training | `small-g` | 1 GCD, 7 physical CPU cores, 60 GB; 4 software threads | 2 days |
+| CP2K labelling | `small` | 64 physical CPU cores, 128 GB; 64 MPI ranks × 1 thread | 1 hour |
+| TIPS conversion/extraction and dataset preparation | `small` | 4 CPU cores, 8 GB | 1 hour |
+
+**Billing:** one GCD is half an MI250X card. With the allocations above, `small-g` costs **0.5 GPU-hours per elapsed hour**, and CP2K on `small` costs **64 CPU-hours per elapsed hour**. Billing uses the largest resource share implied by GPUs, CPU cores and memory; larger memory requests can increase the charge. `standard`/`standard-g` bill entire nodes. Include startup and preprocessing time when budgeting. See the [LUMI billing policy](https://docs.lumi-supercomputer.eu/runjobs/lumi_env/billing/) and [partition limits](https://docs.lumi-supercomputer.eu/runjobs/scheduled-jobs/partitions/).
+
 # Usage
 + Step 1: Run MD simulations using foundation models to construct a large and conformationally diverse dataset from the trajectories.
   - Conformational diversity can be enhanced by performing MD simulations at varying temperatures or concentrations.

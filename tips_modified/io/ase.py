@@ -9,7 +9,7 @@ that extra atomic and structrural featurse can be written.
 
 import logging
 import numpy as np
-from mock import patch
+from unittest.mock import patch
 from tips.io.utils import list_loader
 from ase.calculators.calculator import all_properties
 
@@ -84,7 +84,7 @@ def load_ase(traj, skim=True, atomic=["force"]):
         v = np.array(v)
         if np.issubdtype(v.dtype, np.integer):
             dtype = "int"
-        elif np.issubdtype(v.dtype, np.float):
+        elif np.issubdtype(v.dtype, np.floating):
             dtype = "float"
         else:
             logger.info(f"Skipping unrecognizable result {k}")
