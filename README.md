@@ -19,7 +19,7 @@ PiNNAcLe (https://github.com/Teoroo-CMC/PiNNAcLe) was originally developed for a
   - In each generation, a number of new snapshots are collected from the MD trajectory.
   - The collected snapshots are then labeled using the CP2K package (https://www.cp2k.org) at the predefined DFT level and added to the DFT dataset.
   - The atomic dresses in the PiNet2-P3 are updated based on the new training set, followed by model fine-tuning for the next generation.
-+ The energy and force weights of outliers with _f_max_ values exceeding twice the tolerance threshold were set to zero to stabilize the fine-tuning process.
++ By default, the energy and force weights of outliers with _f_max_ values exceeding twice the tolerance threshold are set to zero to stabilize the fine-tuning process. Set `params.exclude_outliers = false` to retain unit weights.
 + A _start_idx_ option was added to params.collect_flags to skip the several initial snapshots when sampling the trajectory, thereby avoiding potential data leakage.
 
 
@@ -141,6 +141,32 @@ cd PiNNAcLe-FT
 nextflow run main.nf -profile alvis -bg > log.out                  # on Alvis
 NXF_VER=23.10.1 nextflow run main.nf -profile arrhen -bg > log.out # on Arrhenius
 ```
+
+## Retaining all labels with 15,000-step retraining
+
+The optional [all_labels_15000 profile](conf/all-labels-15000.config) reuses the
+label-retention and training-step settings from Au(100) Trial 5. It can be combined
+with a site profile; for the supplied H₃O⁺(sol) example, after the setup above:
+
+```bash
+NXF_VER=23.10.1 nextflow run main.nf -profile arrhen,all_labels_15000
+```
+
+The profile sets `params.exclude_outliers = false` (energy and every force
+component receive weight 1 in both training and evaluation), `params.filters = ''`
+(no post-label force-magnitude filter), and the existing `params.retrain_step = 15000`
+(15,000 additional optimizer steps per retraining round). Converged generations
+still skip retraining. The initial checkpoint target, atomic-dress settings,
+convergence thresholds, pre-label geometry filter and DFT-label validity checks
+are unchanged.
+
+Without this profile, outlier exclusion remains enabled, `retrain_step` remains
+5,000, and the post-label force filter remains active. The switches can also be
+set independently, for example `--exclude_outliers false --retrain_step 15000`;
+`--exclude_outliers true` restores zero weighting even with the profile selected.
+Site resource settings still apply; custom short training walltimes should be
+increased for the longer retraining rounds (Au(100) Trial 5 used 30 minutes
+instead of 10).
 
 ## Configuring trajectory extraction resources
 
