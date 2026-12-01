@@ -76,6 +76,118 @@ apptainer exec "pinn-cpu-acle.sif" pinn --help # check pinn
 apptainer exec "pinn-cpu-acle.sif" tips --help # check tips
 ```
 
+## Recommended Arrhenius run settings
+
+Recommended starting points for small systems; calibrate walltimes and memory
+with a short pilot for your model and system size. All rows use the `gpu` partition
+and **one GH200 per allocation**; memory is host RAM for the whole allocation.
+Selecting `-profile arrhen` alone does not apply these settings or enable MPS.
+Set your own account, paths and resource overrides.
+
+| Task | CPU cores and host RAM | GPU sharing / runtime | Walltime guidance |
+|---|---|---|---|
+| MACE MD | 3 independent trajectories × 8 cores; 96 GB total | 3 CUDA MPS clients; PyTorch/OMP 8 threads per client, `OPENBLAS_NUM_THREADS=1`; float32, TF32 off | Start with 12 h per 200 ps/trajectory segment, then calibrate; checkpoint and resume longer runs |
+| PiNN MD | 23 cores, 48 GB for one workflow process; 70–72 cores, 128 GB for 3 replicas | MPS for the 3-replica case, with 23 cores pinned per client; TensorFlow float32, TF32 off, memory growth on | Workflow starting estimate: 40 s/ps + 3 min, minimum 10 min; pilot-calibrated standalone 3 × 1 ns jobs may need 9–24 h |
+| PiNN training | 23 cores, 48 GB for one fine-tuning process; 70 cores, 128 GB for 3 gen0 seeds | MPS for independent gen0 seeds (23 cores/client + 1 daemon core); batch 1, float32, TF32/mixed precision off, memory growth on | 10 min for 5,000-step FT; 30 min for 15,000-step FT. Split long gen0 training into checkpointed allocations (e.g. 16 h) |
+| CP2K labelling | 8 MPI ranks × 8 OpenMP threads = 64 cores; 96 GB | CP2K 2026.2 `cp2k.psmp`; 8 ranks share the GPU through MPS; `OMP_NUM_THREADS=8`, `OMP_PLACES=cores`, `OMP_PROC_BIND=close` | 10 min **per single-point attempt**, including a separate SCF retry when needed |
+
+For PiNN, set TensorFlow intra-op threads to the client's core budget (23 here)
+and inter-op threads to 1–2; CPU allocation alone does not set framework threads.
+
+### Sharing one GPU with CUDA MPS
+
+MPS shares a GPU **within one Slurm allocation** among independent trajectories,
+training seeds, or CP2K MPI ranks. Separate Nextflow jobs do not share an allocation
+just because `maxForks` is increased. A single PiNN client does not need MPS.
+Keep each replica/seed's output directory separate and pin clients to disjoint CPU
+cores. Start without a fixed `CUDA_MPS_ACTIVE_THREAD_PERCENTAGE` cap and tune
+only after measuring concurrent throughput.
+
+The following Bash wrapper can be saved as `with-mps.sh` and called **inside a
+one-GPU batch allocation** after loading the application's environment. For MACE,
+request `--ntasks=3 --ntasks-per-node=3 --cpus-per-task=8 --gpus=1 --mem=96G`
+and run `bash with-mps.sh ./client.sh`; `client.sh` selects its trajectory and
+output directory using `SLURM_PROCID`. For CP2K, request `--ntasks=8 --ntasks-per-node=8 --cpus-per-task=8`
+with `--gpus=1 --mem=96G`, then run `bash with-mps.sh /path/to/cp2k.psmp -i input.inp` with the
+OpenMP settings in the table. Use your `-gpu` account and the `gpu` partition;
+check current [Arrhenius Slurm guidance](https://user.naiss.se/arrhenius_hpc/job_management/scheduling/).
+
+```bash
+#!/bin/bash
+set -euo pipefail
+umask 077
+: "${SLURM_JOB_ID:?Run inside a Slurm allocation}"
+: "${SLURM_JOB_GPUS:?Expected one allocated GPU}"
+# Resolve the allocated physical GPU, not an arbitrary device on a shared node.
+GPU_UUID=$(nvidia-smi --id="$SLURM_JOB_GPUS" --query-gpu=uuid --format=csv,noheader)
+[[ "$GPU_UUID" == GPU-* && "$GPU_UUID" != *$'\n'* ]]
+export CUDA_MPS_PIPE_DIRECTORY="/tmp/$USER/mps-$SLURM_JOB_ID/pipe"
+export CUDA_MPS_LOG_DIRECTORY="/tmp/$USER/mps-$SLURM_JOB_ID/log"
+mkdir -p "$CUDA_MPS_PIPE_DIRECTORY" "$CUDA_MPS_LOG_DIRECTORY"
+export NVIDIA_TF32_OVERRIDE=0
+CUDA_VISIBLE_DEVICES="$GPU_UUID" nvidia-cuda-mps-control -d
+trap 'echo quit | nvidia-cuda-mps-control >/dev/null 2>&1 || true' EXIT
+# MPS remaps the device; do not reuse Slurm's numeric device mask in clients.
+srun --ntasks="$SLURM_NTASKS" --cpus-per-task="$SLURM_CPUS_PER_TASK" \
+    --cpu-bind=cores --gpu-bind=none env -u CUDA_VISIBLE_DEVICES "$@"
+```
+
+For container clients, use `apptainer exec --nv`, bind
+`"$CUDA_MPS_PIPE_DIRECTORY:$CUDA_MPS_PIPE_DIRECTORY"`, and forward
+`APPTAINERENV_CUDA_MPS_PIPE_DIRECTORY` / `APPTAINERENV_CUDA_MPS_LOG_DIRECTORY`
+with the corresponding host values. While clients run, check `echo ps |
+nvidia-cuda-mps-control`; save the client list and logs with the job provenance.
+See NVIDIA's [MPS environment and device mapping](https://docs.nvidia.com/deploy/mps/latest/appendix-environment-variables.html).
+
+### Disable TF32 explicitly
+
+Set these **before launching Python**, including in Nextflow task environments
+(e.g. `beforeScript`), and pass them into Apptainer:
+
+```bash
+export NVIDIA_TF32_OVERRIDE=0
+export APPTAINERENV_NVIDIA_TF32_OVERRIDE=0
+export TF_FORCE_GPU_ALLOW_GROWTH=true APPTAINERENV_TF_FORCE_GPU_ALLOW_GROWTH=true
+export TF_ENABLE_AUTO_MIXED_PRECISION=0 APPTAINERENV_TF_ENABLE_AUTO_MIXED_PRECISION=0
+export TF_ENABLE_AUTO_MIXED_PRECISION_GRAPH_REWRITE=0
+export APPTAINERENV_TF_ENABLE_AUTO_MIXED_PRECISION_GRAPH_REWRITE=0
+```
+
+Also apply and check the relevant framework policy before creating models or
+tensors. Add the appropriate block to your entry point;
+a separate Python preflight does not configure subsequent Python processes:
+
+```python
+# PiNN / TensorFlow
+import tensorflow as tf
+tf.config.experimental.enable_tensor_float_32_execution(False)
+for gpu in tf.config.list_physical_devices('GPU'):
+    tf.config.experimental.set_memory_growth(gpu, True)
+assert not tf.config.experimental.tensor_float_32_execution_enabled()
+```
+
+```python
+# MACE / PyTorch
+import torch
+torch.set_float32_matmul_precision('highest')
+torch.backends.cudnn.allow_tf32 = False
+assert torch.get_float32_matmul_precision() == 'highest'
+assert not torch.backends.cudnn.allow_tf32
+```
+
+Disabling TF32 preserves full float32 operations; it does not select float64 or
+disable FP16/BF16 autocasting. Keep the model dtype explicit and mixed precision
+off. See [TensorFlow TF32](https://www.tensorflow.org/api_docs/python/tf/config/experimental/enable_tensor_float_32_execution),
+[GPU memory growth](https://www.tensorflow.org/guide/gpu), and
+[PyTorch's NVIDIA override](https://docs.pytorch.org/docs/stable/cuda_environment_variables.html).
+
+### Practical run notes
+
+- **Walltime and restart:** use `--adaptive_md_walltime true` for the workflow's duration-based MD estimate, then calibrate `--md_seconds_per_ps` from a short pilot. For long standalone MD, use a driver that checkpoints positions, momenta, thermostat/RNG state and model hashes, and stops before the scheduler limit. The walltime flag alone does not add checkpoint/restart support.
+- **Labels and constraints:** store raw forces (`atoms.get_forces(apply_constraint=False)`), including constrained components, for labelling/training. Keep the full DFT template consistent across generations and omit Wannier/dipole output when only energy/force labels are needed.
+- **Training reproducibility:** record model/checkpoint hashes, foundation-model head, dtype, dispersion, data split and seed. Fit atomic dress on training data only; use `--edress_target residual` when refitting a pretrained network's atomic dress. The optional [all-labels / 15,000-step profile](#retaining-all-labels-with-15000-step-retraining) retains all valid labels and increases retraining steps; allow 30 min per training job.
+- **Nextflow and CP2K:** use Nextflow 23.10.1 and inspect the effective config and generated `.command.run` before production. An 8 × 8 CP2K launch needs both `--ntasks=8` and `--cpus-per-task=8`, plus an MPS-aware `params.cp2k_cmd`; the stock `arrhen` command uses 4 ranks. Apply labelling overrides to label `cp2k` (both `cp2kFirst` and `cp2kRetry`). Retain SCF-convergence checks and retry logs. If the CP2K module stack exposes CUDA `stubs` libraries, remove those entries from `LD_LIBRARY_PATH` and use the real driver NVML library (`/lib64/libnvidia-ml.so.1`).
+
 # Installation on LUMI
 
 + Use the `lumi` profile for MACE and PiNN on LUMI-G and CP2K 2026.1 labelling on LUMI-C.
@@ -144,9 +256,9 @@ NXF_VER=23.10.1 nextflow run main.nf -profile arrhen -bg > log.out # on Arrheniu
 
 ## Retaining all labels with 15,000-step retraining
 
-The optional [all_labels_15000 profile](conf/all-labels-15000.config) reuses the
-label-retention and training-step settings from Au(100) Trial 5. It can be combined
-with a site profile; for the supplied H₃O⁺(sol) example, after the setup above:
+The optional [all_labels_15000 profile](conf/all-labels-15000.config) retains all
+valid labels and sets 15,000-step retraining. It can be combined with a site
+profile; for the supplied H₃O⁺(sol) example, after the setup above:
 
 ```bash
 NXF_VER=23.10.1 nextflow run main.nf -profile arrhen,all_labels_15000
@@ -165,8 +277,7 @@ Without this profile, outlier exclusion remains enabled, `retrain_step` remains
 set independently, for example `--exclude_outliers false --retrain_step 15000`;
 `--exclude_outliers true` restores zero weighting even with the profile selected.
 Site resource settings still apply; custom short training walltimes should be
-increased for the longer retraining rounds (Au(100) Trial 5 used 30 minutes
-instead of 10).
+increased for the longer retraining rounds (e.g. 30 minutes instead of 10).
 
 ## Configuring trajectory extraction resources
 
