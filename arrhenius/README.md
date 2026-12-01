@@ -46,9 +46,12 @@ export OMP_NUM_THREADS=8 OMP_PLACES=cores OMP_PROC_BIND=close
 bash /path/to/PiNNAcLe-FT/arrhenius/with-mps.sh /path/to/cp2k.psmp -i input.inp
 ```
 
-For three PiNN clients, allocate disjoint 23-core sets and sufficient total RAM
-(128 GB is the starting recommendation). Set TensorFlow intra-op threads to 23
-and inter-op threads to 1–2 before runtime initialization. CPU allocation alone
+For three PiNN replicas or independent gen0 training seeds, start with 70–72
+CPU cores and 128 GB RAM, assigning 23 cores per client. Long gen0 training can
+be split into checkpointed allocations (e.g. 16 h); pilot-calibrated 3 × 1 ns MD
+runs may need 9–24 h. Set TensorFlow intra-op threads to 23
+and inter-op threads to 1–2 before runtime initialization. Use batch 1 for PiNN
+training and keep float32 explicit for PiNN/MACE, with mixed precision off. CPU allocation alone
 does not configure framework threads. A manually pinned layout can reserve
 one extra CPU for the daemon; the helper uses Slurm's task binding.
 

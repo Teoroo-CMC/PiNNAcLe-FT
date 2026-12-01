@@ -78,22 +78,19 @@ apptainer exec "pinn-cpu-acle.sif" tips --help # check tips
 
 ## Recommended Arrhenius run settings
 
-Recommended starting points for small systems; calibrate walltimes and memory
-with a short pilot for your model and system size. All rows use the `gpu` partition
-and **one GH200 per allocation**; memory is host RAM for the whole allocation.
-Selecting `-profile arrhen` alone does not apply these settings or enable MPS.
-Set your own account, paths and resource overrides.
+Starting points for small systems on **one GH200 in `gpu`**. RAM is per allocation;
+adjust walltimes with a short pilot. Apply these settings through your site configuration.
 
-| Task | CPU cores and host RAM | GPU sharing / runtime | Walltime guidance |
+| Task | CPU cores | RAM | Walltime |
 |---|---|---|---|
-| MACE MD | 3 independent trajectories × 8 cores; 96 GB total | 3 CUDA MPS clients; PyTorch/OMP 8 threads per client, `OPENBLAS_NUM_THREADS=1`; float32, TF32 off | Start with 12 h per 200 ps/trajectory segment, then calibrate; checkpoint and resume longer runs |
-| PiNN MD | 23 cores, 48 GB for one workflow process; 70–72 cores, 128 GB for 3 replicas | MPS for the 3-replica case, with 23 cores pinned per client; TensorFlow float32, TF32 off, memory growth on | Workflow starting estimate: 40 s/ps + 3 min, minimum 10 min; pilot-calibrated standalone 3 × 1 ns jobs may need 9–24 h |
-| PiNN training | 23 cores, 48 GB for one fine-tuning process; 70 cores, 128 GB for 3 gen0 seeds | MPS for independent gen0 seeds (23 cores/client + 1 daemon core); batch 1, float32, TF32/mixed precision off, memory growth on | 10 min for 5,000-step FT; 30 min for 15,000-step FT. Split long gen0 training into checkpointed allocations (e.g. 16 h) |
-| CP2K labelling | 8 MPI ranks × 8 OpenMP threads = 64 cores; 96 GB | CP2K 2026.2 `cp2k.psmp`; 8 ranks share the GPU through MPS; `OMP_NUM_THREADS=8`, `OMP_PLACES=cores`, `OMP_PROC_BIND=close` | 10 min **per single-point attempt**, including a separate SCF retry when needed |
+| MACE MD, 3 trajectories | 8 per trajectory | 96 GB | 12 h for 200 ps per trajectory |
+| PiNN MD, 1 replica | 23 | 48 GB | 40 s/ps + 3 min; minimum 10 min |
+| PiNN training, 1 model | 23 | 48 GB | 10 min for 5,000 steps; 30 min for 15,000 steps |
+| CP2K labelling | 8 MPI ranks × 8 threads | 96 GB | 10 min per attempt |
 
-- **MPS:** [with-mps.sh](arrhenius/with-mps.sh) launches multiple clients on one allocated GPU and handles container forwarding and cleanup.
-- **TF32 off:** source [disable-tf32.sh](arrhenius/disable-tf32.sh) before launching PiNN/MACE, or use it as a command wrapper. The MPS helper includes it automatically.
-- See [runtime setup and examples](arrhenius/README.md) for batch jobs, Nextflow integration, threading and restart notes.
+Use [with-mps.sh](arrhenius/with-mps.sh) to share a GPU; it also disables TF32.
+For runs without MPS, source [disable-tf32.sh](arrhenius/disable-tf32.sh).
+See the [setup guide](arrhenius/README.md) for examples and configuration details.
 
 # Installation on LUMI
 
