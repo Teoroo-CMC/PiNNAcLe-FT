@@ -97,7 +97,8 @@ def compute_metrics(e_pred, e_label, f_pred, f_label, mask=None):
 # to keep the fine-tuning stable, we therefore reduce their weights for both energies and forces
 # change the weights of training and evaluation samples seperately, to estimate the evaluation errors
 def compute_weight(model_abs_path, ds_abs_path, tfr_file_name, tolarence,
-                   dress_output=None):
+                   dress_output=None, exclude_outliers=True):
+    """Assign unit weights, optionally zeroing samples with large force errors."""
     from ase import Atoms
     from pinn import get_calc
     from pinn.io import load_tfrecord
@@ -154,7 +155,7 @@ def compute_weight(model_abs_path, ds_abs_path, tfr_file_name, tolarence,
     with open(ds_abs_path + f"weight-{tfr_file_name}.csv", "w") as g:
         for i in range(0, num_frame):
             weight = 1.0
-            if fmax_list[i] > 2.0 * tolarence["fmaxtol"]:
+            if exclude_outliers and fmax_list[i] > 2.0 * tolarence["fmaxtol"]:
                 weight = 0.0
             print(f'{i};{weight}', file=g)
             weights.append(weight)

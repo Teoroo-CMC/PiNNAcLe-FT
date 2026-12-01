@@ -1,5 +1,7 @@
 nextflow.enable.dsl=2
 
+params.exclude_outliers = true
+
 process train {
   label 'pinn'
   publishDir "$params.publish/$name"
@@ -31,6 +33,7 @@ process train {
       train_flags = train_flags.replaceAll(/(?<!\S)--init(?!\S)/, '--no-init')
     }
     dress_output = residual_fit ? "'model'" : 'None'
+    exclude_outliers = params.exclude_outliers.toString().toBoolean() ? 'True' : 'False'
     """
 
     pinn convert $dataset -o 'train:9,eval:1' $convert_flag
@@ -47,7 +50,7 @@ from weight_utils import compute_weight
 model_abs_path = os.path.abspath("input")
 ds_abs_path = os.path.dirname(os.path.abspath("${dataset}"))
 tolarence = {"fmaxtol":$fmaxtol, "emaxtol":$emaxtol, "frmsetol":$frmsetol, "ermsetol":$ermsetol}
-compute_weight(model_abs_path, ds_abs_path, "train", tolarence, dress_output=$dress_output)
+compute_weight(model_abs_path, ds_abs_path, "train", tolarence, dress_output=$dress_output, exclude_outliers=$exclude_outliers)
 EOF
 
 python << 'EOF'
@@ -56,7 +59,7 @@ from weight_utils import compute_weight
 model_abs_path = os.path.abspath("input")
 ds_abs_path = os.path.dirname(os.path.abspath("${dataset}"))
 tolarence = {"fmaxtol":$fmaxtol, "emaxtol":$emaxtol, "frmsetol":$frmsetol, "ermsetol":$ermsetol}
-compute_weight(model_abs_path, ds_abs_path, "eval", tolarence)
+compute_weight(model_abs_path, ds_abs_path, "eval", tolarence, exclude_outliers=$exclude_outliers)
 EOF
 
 python << 'EOF'
