@@ -1,0 +1,2 @@
+#!/bin/bash
+exec "${BERZELIUS_REPO:?}/berzelius/runtime.sh" -c 'from tips.cli import entry; entry()' "$@"

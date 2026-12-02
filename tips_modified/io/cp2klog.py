@@ -23,11 +23,10 @@ def _index_pattern(fname, pattern):
 def _index_energy(fname):
     import mmap, re
 
-    f = open(fname, "r")
-    regex = r"ENERGY\|\ Total FORCE_EVAL.*\]\s*([-+]?\d*\.?\d*)"
-    energies = [float(e) * units["Hartree"] for e in re.findall(regex, f.read())]
-    f.close()
-    return energies
+    regex = r"(?m)^\s*ENERGY\| Total FORCE_EVAL[^\n]*?\]\s*:?\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][-+]?\d+)?)\s*$"
+    with open(fname, "r") as stream:
+        return [float(e.replace("D", "E").replace("d", "e")) * units["Hartree"]
+                for e in re.findall(regex, stream.read())]
 
 
 def _load_cell(fname, loc):
@@ -62,19 +61,31 @@ def _load_coord(fname, loc):
 
 
 def _load_force(fname, loc):
-    f = open(fname, "r")
-    data = []
-    f.seek(loc)
-    assert (
-        f.readline().startswith(" FORCES| Atomic forces [hartree/bohr]")
-        & f.readline().startswith(" FORCES|   Atom")
-    ), "Unknown format of CP2K log, aborting"
-    l = f.readline().strip()
-    while not l.startswith("FORCES| Sum"):
-        data.append(l.split()[2:5])
-        l = f.readline().strip()
-    f.close()
-    return {"force": np.array(data, float) * units["Hartree"] / units["Bohr"]}
+    """Read both legacy CP2K 2025 and FORCES|-prefixed 2026 tables."""
+    with open(fname, "r") as stream:
+        stream.seek(loc)
+        header = stream.readline()
+        modern = header.startswith(" FORCES| Atomic forces [hartree/bohr]")
+        legacy = "ATOMIC FORCES in [a.u.]" in header
+        if not (modern or legacy):
+            raise ValueError("Unknown CP2K force table")
+        data = []
+        for line in stream:
+            if line.lstrip().startswith(("FORCES| Sum", "SUM OF ATOMIC FORCES")):
+                if not data:
+                    raise ValueError("Empty CP2K force table")
+                return {"force": np.array(data, float) * units["Hartree"] / units["Bohr"]}
+            fields = line.split()
+            if modern and len(fields) >= 2 and fields[0] == "FORCES|" and fields[1].isdigit():
+                atom, values = int(fields[1]), fields[2:5]
+            elif legacy and fields and fields[0].isdigit():
+                atom, values = int(fields[0]), fields[3:6]
+            else:
+                continue
+            if atom != len(data) + 1 or len(values) != 3:
+                raise ValueError("Incomplete or unordered CP2K force table")
+            data.append([float(v.replace("D", "E")) for v in values])
+    raise ValueError("Truncated CP2K force table")
 
 
 def _load_stress(fname, loc):
@@ -127,7 +138,7 @@ def load_cp2klog(fname):
             fname, b" MODULE QUICKSTEP: ATOMIC COORDINATES IN ANGSTROM"
         ),
         "energy": _index_energy,
-        "force": lambda fname: _index_pattern(fname, b" FORCES\| Atomic forces \[hartree/bohr\]"),
+        "force": lambda fname: _index_pattern(fname, rb"(?: FORCES\| Atomic forces \[hartree/bohr\]| ATOMIC FORCES in \[a.u.\])"),
         "stress": lambda fname: _index_pattern(
             fname, b" STRESS\| Analytical stress tensor \[bar\]"
         ),
@@ -142,6 +153,10 @@ def load_cp2klog(fname):
             indices[k] = idx
             spec.update(specs[k])
 
+    missing = {"cell", "coord", "energy", "force"} - set(indices)
+    if missing:
+        raise ValueError("CP2K log is missing " + ", ".join(sorted(missing)) +
+                         "; enable SUBSYS/PRINT/CELL and ATOMIC_COORDINATES, and FORCE_EVAL/PRINT/FORCES")
     sizes = {k: len(idx) for k, idx in indices.items()}
     assert len(set(sizes.values())) == 1, f"Inconsistent sizes {sizes}"
     size = list(sizes.values())[0]
@@ -157,8 +172,12 @@ def load_cp2klog(fname):
 
     def loader(i):
         data = {}
-        for k in loaders.keys():
+        for k in keys:
             data.update(loaders[k](fname, indices[k][i]))
+        if data['force'].shape != data['coord'].shape:
+            raise ValueError("CP2K force and coordinate counts differ")
+        if not np.isfinite(data['force']).all() or not np.isfinite(data['energy']):
+            raise ValueError("Non-finite CP2K energy or forces")
         return data
 
     meta = {
