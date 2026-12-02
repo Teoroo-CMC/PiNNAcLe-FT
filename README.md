@@ -139,6 +139,59 @@ Run examples are provided in comments in [conf/lumi.config](conf/lumi.config), w
 
 **Billing:** one GCD is half an MI250X card. With the allocations above, `small-g` costs **0.5 GPU-hours per elapsed hour**, and CP2K on `small` costs **64 CPU-hours per elapsed hour**. Billing uses the largest resource share implied by GPUs, CPU cores and memory; larger memory requests can increase the charge. `standard`/`standard-g` bill entire nodes. Include startup and preprocessing time when budgeting. See the [LUMI billing policy](https://docs.lumi-supercomputer.eu/runjobs/lumi_env/billing/) and [partition limits](https://docs.lumi-supercomputer.eu/runjobs/scheduled-jobs/partitions/).
 
+# Installation on Berzelius Ampere
+
++ Use `-profile berzelius` for MACE/PiNN on A100 and CP2K on GPU or CPU nodes.
+
++ Clone the repository into project storage and prepare the environment file.
+
+```bash
+git clone https://github.com/Teoroo-CMC/PiNNAcLe-FT.git
+cp PiNNAcLe-FT/berzelius/environment.example.sh ./berzelius-environment.sh
+# Edit the account and absolute ROOT/REPO paths, then source from Bash.
+source ./berzelius-environment.sh
+mkdir -p "$BERZELIUS_ROOT"/{env,images,cache}
+module load Java/11.0.19-bdist
+```
+
++ Install [Nextflow](https://www.nextflow.io/docs/latest/install.html); the environment pins version 23.10.1. Prepare the CUDA environments and CP2K images in CPU compute allocations:
+
+```bash
+for kind in pinn mace cp2k-gpu cp2k-cpu; do
+  srun -A "$BERZELIUS_ACCOUNT" -p berzelius-cpu -N1 -n1 -c8 \
+    --mem=32G -t 01:00:00 bash "$BERZELIUS_REPO/berzelius/setup.sh" "$kind"
+done
+# CP2K 2025.1 uses prebuilt images; no compilation or host CP2K module is needed.
+# To load the images directly instead of using setup.sh:
+# apptainer pull "$BERZELIUS_CP2K_GPU_IMAGE" docker://cp2k/cp2k:2025.1_mpich_generic_cuda_P100_psmp
+# apptainer pull "$BERZELIUS_CP2K_CPU_IMAGE" docker://cp2k/cp2k:2025.1_mpich_generic_psmp
+nextflow -C "$BERZELIUS_REPO/nextflow.config" config -profile berzelius
+```
+
+The setup uses TensorFlow 2.15 for PiNN and MACE 0.3.15 with PyTorch 2.7.1/CUDA 12.6.
+It applies this repository's TIPS modifications and refuses to overwrite existing
+Python environments. To reuse an installation, set the image/environment paths
+in `berzelius-environment.sh`. The CP2K CUDA image's `P100` tag was tested on A100.
+
+## Recommended Berzelius run settings
+
+Measured starting points for **Au(100)/NaCl, 255 atoms**. RAM is per allocation;
+use a short pilot to set production walltimes.
+
+| Task | Partition | Allocation per task | Default walltime |
+|---|---|---|---|
+| MACE MD; PiNN MD/training | `berzelius`, `thin` | 1 A100, 16 CPU cores, 64 GB; 4 software threads | 2 days |
+| CP2K, lower allocation cost | `berzelius`, `thin` | 1 A100, 16 CPU cores, 64 GB; 1 MPI rank × 16 threads | 1 hour |
+| CP2K, shorter walltime (opt-in) | `berzelius-cpu` | 64 CPU cores, 64 GB; 32 MPI ranks × 2 threads | 1 hour |
+| TIPS conversion/extraction | `berzelius-cpu` | 4 CPU cores, 8 GB | 1 hour |
+
+- **MPS:** for three independent MD or training runs, use one A100, 16 CPU cores and 64 GB, with **3 clients × 4 threads**. The [sharing helper](berzelius/with-mps-clients.sh) gave aggregate gains of 1.37× for MACE, 2.50× for PiNN MD and 2.16× for training over one client. Each client takes longer; Nextflow does not group tasks automatically.
+- **CP2K:** the GPU layout took about 281–286 s per single point; CPU64 took 124 s. Select CPU64 with `--berzelius_cp2k_mode cpu --berzelius_cp2k_cores 64 --berzelius_cp2k_threads 2`. MPS remains off by default for CP2K.
+- **Precision:** the wrappers disable TF32. Additional threads did not improve the tested ML workloads enough to justify larger allocations.
+
+Run examples are in comments in [conf/berzelius.config](conf/berzelius.config);
+see the [setup guide](berzelius/README.md) for MPS, CP2K data paths and validation.
+
 # Usage
 + Step 1: Run MD simulations using foundation models to construct a large and conformationally diverse dataset from the trajectories.
   - Conformational diversity can be enhanced by performing MD simulations at varying temperatures or concentrations.
